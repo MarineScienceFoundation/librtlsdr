@@ -345,6 +345,30 @@ RTLSDR_API uint32_t rtlsdr_get_center_freq(rtlsdr_dev_t *dev);
  */
 RTLSDR_API uint64_t rtlsdr_get_center_freq64(rtlsdr_dev_t *dev);
 
+/*!
+ * Where a carrier at exactly the centre frequency lands in the samples
+ * (Hz from 0): the tuning's own error. The R820T / R828D PLL sets the LO
+ * in steps of 2 * xtal / 65536 / divider (about 220 Hz at 500 MHz), and
+ * the RTL2832's IF register in steps of xtal / 2^22 (6.9 Hz); both round
+ * the frequency asked for. In the device's own clock (the crystal values
+ * the library uses, rtlsdr_set_xtal_freq / rtlsdr_set_freq_correction
+ * included), so a receiver sampling with that clock can shift it out
+ * exactly. Two receivers tuned the same way have the same error; tuned
+ * differently (another IF, offset tuning) they disagree by up to ~±110 Hz
+ * per channel.
+ *
+ * Kept up to date by every tune, bandwidth change or IF write.
+ *
+ * \param dev the device handle given by rtlsdr_open()
+ * \param error_hz the error, written on success
+ * \return 0 on success
+ * \return -1 if the device handle is invalid
+ * \return -2 if not known for this tuner or mode (tuners other than the
+ *         R820T / R828D, direct sampling, the library's offset tuning)
+ * \return -3 if there has been no successful tune yet
+ */
+RTLSDR_API int rtlsdr_get_tuning_error(rtlsdr_dev_t *dev, double *error_hz);
+
 
 /*!
  * Set the frequency correction value for the device.

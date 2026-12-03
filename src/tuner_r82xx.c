@@ -955,10 +955,11 @@ static int r82xx_set_pll_yc(struct r82xx_priv *priv, uint32_t freq)
   uint32_t con_frac;
   uint32_t div_num;
   uint32_t n_sdm;
-  uint16_t sdm;
+  uint16_t sdm = 0;
   uint8_t ni;
   uint8_t si;
   uint8_t nint;
+  uint8_t nint_full;
   uint8_t val_dith;
   uint8_t data[5];
 
@@ -975,6 +976,7 @@ static int r82xx_set_pll_yc(struct r82xx_priv *priv, uint32_t freq)
   vco_exact = freq << (div_num + 1);
   nint = (uint8_t) ((vco_exact + (pll_ref >> 16)) / pll_ref_2x);
   vco_frac = vco_exact - pll_ref_2x * nint;
+  nint_full = nint;
 
   nint -= 13;
   ni = (nint >> 2);
@@ -1060,6 +1062,11 @@ static int r82xx_set_pll_yc(struct r82xx_priv *priv, uint32_t freq)
       return rc;
     }
   }
+
+  /* the output this N / SDM gives (as the actual_freq comment above),
+   * minus the one asked for */
+  priv->pll_error_hz = ((double)nint_full * 65536.0 + (double)sdm) * (double)pll_ref_2x
+                     / (65536.0 * (double)(1u << (div_num + 1))) - (double)freq;
 
   /* all PLL stuff / registers set for this frequency */
   priv->tuner_pll_set = 1;
@@ -1253,6 +1260,10 @@ static int r82xx_set_pll(struct r82xx_priv *priv, uint32_t freq)
 	vco_div = (pll_ref + 65536 * vco_freq) / (2 * pll_ref);
         nint = (uint32_t) (vco_div / 65536);
 	sdm = (uint32_t) (vco_div % 65536);
+
+	/* the output this N / SDM gives, minus the one asked for: up to half
+	 * of 2 * pll_ref / 65536 / mix_div (about 110 Hz at 500 MHz) */
+	priv->pll_error_hz = ((double)vco_div * 2.0 * (double)pll_ref / 65536.0 - (double)vco_freq) / mix_div;
 
 #if PRINT_ACTUAL_VCO_AND_ERR
 	{
@@ -2325,6 +2336,7 @@ int r82xx_set_freq64(struct r82xx_priv *priv, uint64_t freq)
 	uint8_t air_cable1_in;
 
 	nth_harm = ( freq > FIFTH_HARM_FRQ_THRESH_KHZ * (uint64_t)1000 ) ? 1 : 0;
+	priv->lo_known = 0;
 	for ( ; nth_harm < 2; ++nth_harm )
 	{
 		priv->tuner_pll_set = 0;
@@ -2371,6 +2383,13 @@ int r82xx_set_freq64(struct r82xx_priv *priv, uint64_t freq)
 #endif
 		}
 
+		/* the LO in effect (the PLL's output times the harmonic) minus
+		 * the LO asked for: r82xx_get_lo_error() */
+		priv->lo_error_hz = nth_harm
+			? ((double)lo_freqHarm + priv->pll_error_hz) * harm - (double)lo_freq
+			: priv->pll_error_hz;
+		priv->lo_below = ( priv->sideband ^ harm_sideband_xor[priv->tuner_harmonic] ) ? 1 : 0;
+		priv->lo_known = 1;
 		break;
 	}
 
@@ -2404,6 +2423,15 @@ int r82xx_set_freq(struct r82xx_priv *priv, uint32_t freq)
 int r82xx_set_dither(struct r82xx_priv *priv, int dither)
 {
 	priv->disable_dither = !dither;
+	return 0;
+}
+
+int r82xx_get_lo_error(struct r82xx_priv *priv, double *error_hz, int *lo_below)
+{
+	if (!priv->lo_known)
+		return -1;
+	*error_hz = priv->lo_error_hz;
+	*lo_below = priv->lo_below;
 	return 0;
 }
 

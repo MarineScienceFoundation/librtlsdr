@@ -410,6 +410,8 @@ struct rtlsdr_dev {
 	int      tuner_if_freq;
 	int      tuner_sideband;
 	int      rtl_spectrum_sideband;  /* buffered last sideband. 1: LSB; 2: USB */
+	double   if_error_hz; /* last rtlsdr_set_if_freq(): IF the register gives minus the one asked for */
+	int      if_known;    /* if_error_hz is from a successful write */
 	int corr; /* ppm */
 	/* int gain; * tenth dB */
 	enum rtlsdr_ds_mode direct_sampling_mode;
@@ -1480,6 +1482,11 @@ static int rtlsdr_set_if_freq(rtlsdr_dev_t *dev, uint32_t freq)
 	tmp = if_freq & 0xff;
 	r |= rtlsdr_demod_write_reg(dev, 1, 0x1b, tmp, 1);
 
+	/* the register holds the IF in steps of rtl_xtal / 2^22 (6.9 Hz),
+	 * truncated: rtlsdr_get_tuning_error() */
+	dev->if_error_hz = -(double)if_freq * rtl_xtal / TWO_POW(22) - (double)freq;
+	dev->if_known = (r == 0);
+
 	return r;
 }
 
@@ -1996,6 +2003,28 @@ uint64_t rtlsdr_get_center_freq64(rtlsdr_dev_t *dev)
 		return 0;
 
 	return dev->freq;
+}
+
+int rtlsdr_get_tuning_error(rtlsdr_dev_t *dev, double *error_hz)
+{
+	double lo_error;
+	int lo_below;
+
+	if (!dev || !error_hz)
+		return -1;
+	if ((dev->tuner_type != RTLSDR_TUNER_R820T && dev->tuner_type != RTLSDR_TUNER_R828D)
+	    || dev->direct_sampling || dev->offs_freq)
+		return -2;
+	if (r82xx_get_lo_error(&dev->r82xx_p, &lo_error, &lo_below) < 0 || !dev->if_known)
+		return -3;
+
+	/* The mixer puts the RF at |LO - RF|, and the RTL2832 takes the IF its
+	 * register holds off that (inverting the spectrum when the LO is
+	 * above). A carrier at the centre frequency then lands at
+	 *   LO above: -(LO error) + (IF error)
+	 *   LO below: -(LO error) - (IF error) */
+	*error_hz = lo_below ? -lo_error - dev->if_error_hz : -lo_error + dev->if_error_hz;
+	return 0;
 }
 
 int rtlsdr_set_freq_correction(rtlsdr_dev_t *dev, int ppm)

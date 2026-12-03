@@ -105,6 +105,10 @@ struct r82xx_priv {
 	int							has_lock;
 	int							tuner_pll_set;
 	int							tuner_harmonic;
+	double						pll_error_hz;	/* last r82xx_set_pll(): PLL output it gives minus the one asked for (its N / SDM quantization) */
+	double						lo_error_hz;	/* last tune: LO in effect minus the LO asked for (harmonic included) */
+	int							lo_known;		/* lo_error_hz and lo_below are from a successful tune */
+	int							lo_below;		/* the last tune put the LO below the RF (sideband USB) */
 	int							init_done;
 	int							sideband;
 	int							disable_dither;
@@ -185,6 +189,9 @@ int r82xx_get_sideband(struct r82xx_priv *priv);
 /* should rtlsdr flip the spectrum? */
 int r82xx_flip_rtl_sideband(struct r82xx_priv *priv);
 int r82xx_set_dither(struct r82xx_priv *priv, int dither);
+/* LO error of the last tune (LO in effect minus asked for, Hz) and whether
+ * the LO sits below the RF: 0, or -1 if no tune has succeeded since */
+int r82xx_get_lo_error(struct r82xx_priv *priv, double *error_hz, int *lo_below);
 
 int r82xx_read_cache_reg(struct r82xx_priv *priv, int reg);
 int r82xx_write_reg_mask(struct r82xx_priv *priv, uint8_t reg, uint8_t val,uint8_t bit_mask);
